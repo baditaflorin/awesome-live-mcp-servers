@@ -25,5 +25,19 @@
     "tools_count": 12,
     "transport": "Streamable HTTP / JSON-RPC (Free tools + OAuth)",
     "source": "community-issue-2"
+  },
+  {
+    "domain": "arteontools.com",
+    "title": "Arteon Tools",
+    "description": "Free read-only tools for AI agents: unit conversion between about 1,200 units, word counts in 18 languages, readability scores, WCAG 2.2 contrast checks and color conversion between 37 formats. No account or API key.",
+    "card_url": "https://arteontools.com/mcp",
+    "repo_url": "https://github.com/OskarWiktor/arteontools",
+    "docs_url": "https://arteontools.com/ai-assistants",
+    "registry": "com.arteontools/mcp",
+    "package": "",
+    "category": "\ud83d\udcca Enterprise Intelligence & Analytics",
+    "tools_count": 8,
+    "transport": "Streamable HTTP / JSON-RPC",
+    "source": "community-pr"
   }
 ]
