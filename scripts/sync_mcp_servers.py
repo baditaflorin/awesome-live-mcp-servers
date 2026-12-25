@@ -446,7 +446,6 @@ def write_readme(servers, total_scanned, generated_at):
         f"[![MCP servers](https://img.shields.io/badge/MCP_Servers-{len(servers)}-purple?style=for-the-badge)](data/mcp-servers.json)",
         f"[![Answered](https://img.shields.io/badge/Answered-{active_count}-emerald?style=for-the-badge)](data/mcp-servers.json)",
         f"[![Data of](https://img.shields.io/badge/Data_of-{day.replace(' ', '_')}-blue?style=for-the-badge)](data/mcp-servers.json)",
-        "[![CI: Woodpecker](https://img.shields.io/badge/CI-Woodpecker-2088FF?style=for-the-badge&logo=linux)](https://ci.0exec.com)",
         "",
         f"**The data are from {day}.** The list has {count_of(len(servers), 'website')}. When our program connected:",
         "",

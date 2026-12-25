@@ -5,7 +5,6 @@
 [![MCP servers](https://img.shields.io/badge/MCP_Servers-1271-purple?style=for-the-badge)](data/mcp-servers.json)
 [![Answered](https://img.shields.io/badge/Answered-406-emerald?style=for-the-badge)](data/mcp-servers.json)
 [![Data of](https://img.shields.io/badge/Data_of-29_September_2026-blue?style=for-the-badge)](data/mcp-servers.json)
-[![CI: Woodpecker](https://img.shields.io/badge/CI-Woodpecker-2088FF?style=for-the-badge&logo=linux)](https://ci.0exec.com)
 
 **The data are from 29 September 2026.** The list has 1,271 websites. When our program connected:
 
