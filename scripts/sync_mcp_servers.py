@@ -2,20 +2,12 @@
 """
 sync_mcp_servers.py
 
-Autonomous Intelligence Synchronizer for the Awesome MCP Servers repository.
-Enriched and powered by DomainScope's 13M+ firmographic knowledge graph.
+Writes the files of this repository from DomainScope's database:
+  - data/mcp-servers.json and data/mcp-servers.csv (the list)
+  - README.md and directory/*.md (the same list as pages)
 
-Instead of arbitrary sorting by top-level domains, this pipeline classifies
-and structures each Model Context Protocol (MCP) server by:
-  - DomainScope Market Vertical & Industry
-  - Verified Business Delivery Model (B2B SaaS, Open Source, Freemium, API Dev)
-  - Tool Interfaces & Capabilities count
-  - Real-time HTTP reachability & latency benchmarks
-
-Generates:
-  - README.md (clean, structured, categorized tables with DomainScope dossier links)
-  - data/mcp-servers.json (machine-readable structured feed for autonomous agents)
-  - data/mcp-servers.csv (tabular data analysis spreadsheet)
+With --from-data it writes only the pages again, from data/mcp-servers.json as it is: no database, no network, and the
+date on the pages stays the date of the data.
 """
 
 import urllib.request
@@ -275,14 +267,6 @@ def categorize_server(domain, d_info, title, desc):
         return "🔒 Cybersecurity & Infrastructure"
     return "💼 Enterprise SaaS & B2B Solutions"
 
-def format_scanned(n):
-    """Human string for the number of domains the AI-catalog scanner has actually checked."""
-    if n >= 1_000_000:
-        return f"{n / 1_000_000:.1f}M"
-    if n >= 1_000:
-        return f"{n // 1_000}k"
-    return str(n)
-
 DB_ROWS_SQL = """
 SELECT row_to_json(t) FROM (
   SELECT d.name AS domain,
@@ -370,7 +354,14 @@ def main():
     import argparse
     ap = argparse.ArgumentParser(description="Regenerate the directory FROM DomainScope Postgres.")
     ap.add_argument("--rows-json", help="offline: JSON {rows:[...], stats:{...}} exported from the database")
+    ap.add_argument("--from-data", action="store_true", help="only write README.md and directory/*.md again, from data/mcp-servers.json")
     args = ap.parse_args()
+
+    if args.from_data:
+        with open("data/mcp-servers.json", encoding="utf-8") as f:
+            data = json.load(f)
+        write_readme(data["servers"], data["metadata"]["total_scanned_domains"], data["metadata"]["generated_at"])
+        return
 
     rows, stats, intel_cache = load_from_database(args.rows_json)
     if intel_cache is None:
@@ -383,15 +374,16 @@ def main():
 
     total_scanned = int(stats["scanned"])
     total_catalogs = int(stats["catalogs"])
-    write_json(processed_servers, total_scanned, total_catalogs)
+    generated_at = datetime.now(timezone.utc).isoformat()
+    write_json(processed_servers, total_scanned, total_catalogs, generated_at)
     write_csv(processed_servers)
-    write_readme(processed_servers, total_scanned, total_catalogs, active_count)
+    write_readme(processed_servers, total_scanned, generated_at)
     print("🎉 Sync completed: README.md, data/mcp-servers.json and data/mcp-servers.csv derived from Postgres.")
 
-def write_json(servers, total_scanned, total_catalogs):
+def write_json(servers, total_scanned, total_catalogs, generated_at):
     out = {
         "metadata": {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": generated_at,
             "generator": "DomainScope Live Scanner & Firmographic Intelligence Engine",
             "intelligence_source": "https://domainscope.scrapetheworld.org",
             "total_scanned_domains": total_scanned,
@@ -418,10 +410,26 @@ def write_csv(servers):
         for s in servers:
             writer.writerow({k: s.get(k, "") for k in keys})
 
-def write_readme(servers, total_scanned, total_catalogs, active_count):
-    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+STATUS = {"handshake_ok": "🟢 Answered", "unreachable": "🔴 No answer"}
 
-    # Group by intelligent category
+
+def status_of(s):
+    """What happened when the program connected. Everything else is 'not confirmed': a login is needed, or it was not tried."""
+    return STATUS.get(s.get("verification"), "🟡 Not confirmed")
+
+
+def count_of(n, word):
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
+def write_readme(servers, total_scanned, generated_at):
+    made = datetime.fromisoformat(generated_at)
+    day = f"{made.day} {made:%B %Y}"
+    active_count = sum(1 for s in servers if s["reachable"])
+    silent = sum(1 for s in servers if s.get("verification") == "unreachable")
+    unsure = len(servers) - active_count - silent
+
+    # Group by category
     categories = {}
     biz_models = {}
     for s in servers:
@@ -433,60 +441,42 @@ def write_readme(servers, total_scanned, total_catalogs, active_count):
     lines = [
         "# Awesome Live MCP Servers 🌐⚡",
         "",
-        "> **The definitive, live-benchmarked directory of public & remote Model Context Protocol (MCP) servers and streamable AI manifests on the internet.**",
-        ">",
-        "> Concurrently probed, latency-benchmarked, and enriched by **[DomainScope at Scrape the World](https://domainscope.scrapetheworld.org)**.",
+        "> **A list of websites that have a public Model Context Protocol (MCP) server.** An AI program connects to an address on the web; there is nothing to install.",
         "",
-        f"[![Total Servers](https://img.shields.io/badge/MCP_Servers-{len(servers)}-purple?style=for-the-badge&logo=anthropic)](data/mcp-servers.json)",
-        f"[![Live Reachable](https://img.shields.io/badge/Handshake_Verified-{active_count}-emerald?style=for-the-badge)](data/mcp-servers.json)",
-        f"[![Scanned Corpus](https://img.shields.io/badge/Scanned_Corpus-{format_scanned(total_scanned)}_Domains_Scanned-blue?style=for-the-badge)](https://domainscope.scrapetheworld.org/mcp-directory)",
-        f"[![Enriched by DomainScope](https://img.shields.io/badge/Intelligence-DomainScope_Graph-00D26A?style=for-the-badge&logo=databricks)](https://domainscope.scrapetheworld.org)",
-        f"[![CI: Woodpecker](https://img.shields.io/badge/CI-Woodpecker_Self--Hosted-2088FF?style=for-the-badge&logo=linux)](https://ci.0exec.com)",
+        f"[![MCP servers](https://img.shields.io/badge/MCP_Servers-{len(servers)}-purple?style=for-the-badge)](data/mcp-servers.json)",
+        f"[![Answered](https://img.shields.io/badge/Answered-{active_count}-emerald?style=for-the-badge)](data/mcp-servers.json)",
+        f"[![Data of](https://img.shields.io/badge/Data_of-{day.replace(' ', '_')}-blue?style=for-the-badge)](data/mcp-servers.json)",
         "",
-        "Unlike typical GitHub lists that catalog local code repositories requiring terminal installation (`npx`, `docker`, virtual environments), this repository is the **world's largest autonomous directory of live, running, publicly reachable Model Context Protocol (MCP) servers and streamable AI endpoints**.",
+        f"**The data are from {day}.** The list has {count_of(len(servers), 'website')}. When our program connected:",
         "",
-        "---",
+        "| Result | Websites | What it means |",
+        "|---|---:|---|",
+        f"| 🟢 Answered | {active_count:,} | It gave a correct answer to the MCP `initialize` request |",
+        f"| 🔴 No answer | {silent:,} | No connection, an error, or an answer that is not MCP |",
+        f"| 🟡 Not confirmed | {unsure:,} | It asks for a login or a key, or it was not tried |",
         "",
-        "## ⚡ What Makes This Directory Different",
-        "",
-        "| Feature | Standard \"Awesome MCP\" Repositories | **Awesome Live MCP Servers 🌐⚡** |",
-        "|---|---|---|",
-        "| **What it lists** | GitHub source code repos for `localhost` execution | **Live, running, public HTTP endpoints** (`https://.../api/mcp`) |",
-        "| **Setup required** | `npx`, Node.js, Python venvs, Docker, local configuration | **Zero-Install URL**: Directly connect in Cursor, Claude, or Windsurf |",
-        "| **Maintenance** | Manual pull requests (frequently unmaintained or rotting) | **Autonomous & Self-Evolving**: Continuously crawled across 13M+ domains |",
-        "| **Verification** | Unverified code links with unknown server health | **Live-Probed Telemetry**: Concurrently benchmarked reachability & response latencies |",
-        "| **Firmographics** | Flat markdown files with arbitrary tags | **DomainScope at Scrape the World**: Multi-dimensional market verticals & company dossiers |",
+        "Each server was tried on that day or earlier. One that answered then may be gone now, and the other way round.",
         "",
         "---",
         "",
-        "## 🤖 Self-Evolving Autonomous Engine",
+        "## How the list is made",
         "",
-        "This directory is **not maintained by waiting for manual pull requests**. It is continuously discovered, updated, and verified by an autonomous internet-scale data pipeline:",
-        f"1. **{format_scanned(total_scanned)} domains scanned** (of DomainScope's 13M+): ingests high-priority cohorts (developer documentation platforms, open-source repositories, API surfaces, AI ecosystem domains) from DomainScope's 13M+ domain graph.",
-        "2. **Standard & Streamable Detection**: Probes standard cards (`/.well-known/mcp/server-card.json`), streamable HTTP POST endpoints (`/api/mcp`), and AI catalogs (`/.well-known/ai-catalog.json`).",
-        "3. **Live Health & Latency Telemetry**: Concurrently benchmarks round-trip latency (P50/P95) and verifies HTTP 200/204/401/403 states across 32 threads.",
-        "4. **Firmographic Enrichment**: Enriches every host with DomainScope's verified business models, market taxonomy, and tech stack detection.",
+        f"1. [DomainScope](https://domainscope.scrapetheworld.org) asks websites for an MCP server card (such as `/.well-known/mcp/server-card.json`) or an AI catalog (`/.well-known/ai-catalog.json`). It had asked {count_of(total_scanned, 'website')} when these data were made. A server on any other website is missing here, so this is not a complete list.",
+        "2. Where the card gives a web address, the program sends one MCP `initialize` request to it. The table above says what came back. Speed and the number of tools are not measured.",
+        "3. The category is chosen by a script, from words in the name and the description. The business model is DomainScope's guess from the website. Both can be wrong.",
+        "4. [`scripts/sync_mcp_servers.py`](scripts/sync_mcp_servers.py) writes the data files and these pages from DomainScope's database. Nobody checks the entries by hand, and being on the list is not a recommendation.",
         "",
-        "## 🧠 DomainScope Intelligence Integration",
+        "The [directory on the DomainScope website](https://domainscope.scrapetheworld.org/mcp-directory) reads the current database, so its numbers are newer than the ones here.",
         "",
-        "Each server card is enriched with verified metadata from DomainScope:",
-        "- **Market Taxonomy**: Multi-dimensional categorization (AI Foundation Labs, Autonomous Agents, Developer Tooling, Data Extraction).",
-        "- **Business Architecture**: Verified Delivery Models (*B2B SaaS, Open Source & Community, Freemium, API Developer*).",
-        "- **Live Dossiers**: Direct links to the domain's complete dossier (`domainscope.scrapetheworld.org/domains/:domain`) featuring tech stack detection, hosting ASN, and AI posture.",
-        "- **Real Reachability**: Concurrently benchmarked HTTP reachability (`🟢 Live` vs `🔴 Down`) and round-trip response latency.",
+        "## 📥 The data as files",
         "",
-        "---",
-        "",
-        "## 📥 Machine-Readable Feeds (For AI Agents)",
-        "",
-        "Autonomous agents (in Cursor, Windsurf, Claude Desktop, Antigravity) can ingest the live directory directly:",
         "- **JSON**: [`data/mcp-servers.json`](data/mcp-servers.json)",
         "- **CSV**: [`data/mcp-servers.csv`](data/mcp-servers.csv)",
-        "- **Live Query Tool**: Use DomainScope's native MCP tool `domainscope_search_mcp_servers()` at `https://domainscope.scrapetheworld.org/mcp`",
+        "- **Search from an AI program**: the tool `domainscope_search_mcp_servers` at `https://domainscope.scrapetheworld.org/mcp`",
         "",
         "---",
         "",
-        "## 🔌 1-Click Connect Guide",
+        "## 🔌 Connect to the search",
         "",
         "### Cursor (`.cursor/mcp.json`)",
         "```json",
@@ -512,7 +502,7 @@ def write_readme(servers, total_scanned, total_catalogs, active_count):
         "",
         "---",
         "",
-        "## 📑 Directory of Public MCP Servers (by DomainScope Vertical)",
+        "## 📑 The list by category",
         ""
     ]
 
@@ -566,23 +556,20 @@ def write_readme(servers, total_scanned, total_catalogs, active_count):
             "",
             f"> {meta['desc']}",
             ">",
-            f"> **{len(cat_servers)} Servers** ({cat_live} Live & Reachable Online) • Part of the **[Awesome Live MCP Servers](https://github.com/baditaflorin/awesome-live-mcp-servers)** registry.",
-            f"> Enriched with live telemetry by **[DomainScope at Scrape the World](https://domainscope.scrapetheworld.org)**.",
+            f"> **{count_of(len(cat_servers), 'server')}**, {cat_live:,} answered. Data of {day}, from [DomainScope](https://domainscope.scrapetheworld.org). [What the marks mean](../README.md)",
             "",
             "[← Back to Main Repository](../README.md)",
             "",
             "---",
             "",
-            "| Server / Host | Business Model | Status | Latency | Tools | Manifest | DomainScope Dossier |",
-            "|---|---|:---:|:---:|:---:|:---:|:---:|",
+            "| Server / Host | Business Model | Status | Manifest | DomainScope Dossier |",
+            "|---|---|:---:|:---:|:---:|",
         ]
         for s in cat_servers:
-            status_badge = ("🟢 **Verified**" if s["reachable"] else ("🔴 *Unreachable*" if s.get("verification") == "unreachable" else "🟡 *Unverified*"))
-            lat_str = f"{s['latency_ms']} ms" if s["latency_ms"] > 0 else "-"
-            tools_str = str(s["tools_count"]) if s["tools_count"] > 0 else "✓"
+            status_badge = status_of(s)
             bm_badge = f"`{s['business_model']}`" if s.get("business_model") else "`B2B SaaS`"
             repo_link = f" • [Repo ↗]({s['repo_url']})" if s.get("repo_url") else ""
-            cat_lines.append(f"| **[{s['domain']}](https://{s['domain']})**<br>*{s['title']}*{repo_link} | {bm_badge} | {status_badge} | {lat_str} | {tools_str} | [Manifest ↗]({s['card_url']}) | [Dossier ↗]({s['dossier_url']}) |")
+            cat_lines.append(f"| **[{s['domain']}](https://{s['domain']})**<br>*{s['title']}*{repo_link} | {bm_badge} | {status_badge} | [Manifest ↗]({s['card_url']}) | [Dossier ↗]({s['dossier_url']}) |")
 
         cat_lines.extend([
             "",
@@ -593,87 +580,71 @@ def write_readme(servers, total_scanned, total_catalogs, active_count):
         cat_file.write_text("\n".join(cat_lines) + "\n", encoding="utf-8")
 
     # 2. Build Category Index Table in README.md
-    lines.append("| Vertical Category | Live Online | Total Servers | Scope | Full Directory |")
+    lines.append("| Category | Answered | Servers | About | Full list |")
     lines.append("|---|:---:|:---:|---|:---:|")
     for cat_name in sorted(categories.keys(), key=lambda k: len(categories[k]), reverse=True):
         cat_servers = categories[cat_name]
         meta = category_meta.get(cat_name, {"slug": "other.md", "desc": "Specialized services."})
         cat_live = sum(1 for s in cat_servers if s["reachable"])
-        lines.append(f"| **{cat_name}** | 🟢 **{cat_live}** | **{len(cat_servers)}** | {meta['desc']} | [**Browse All ({len(cat_servers)}) ↗**](directory/{meta['slug']}) |")
+        lines.append(f"| **{cat_name}** | {cat_live} | {len(cat_servers)} | {meta['desc']} | [**See all {len(cat_servers)} ↗**](directory/{meta['slug']}) |")
     lines.append("")
 
-    # 3. Add Featured Multi-Tool & High-Capacity Servers Table in README.md
-    featured_servers = [s for s in servers if s["reachable"]]
-    # Sort by declared tools (descending), then latency (ascending)
-    featured_servers.sort(key=lambda s: (-s.get("tools_count", 0), s.get("latency_ms", 9999)))
-    # Limit to top 100 for fast, clean rendering under 150 KB
-    featured_slice = featured_servers[:100]
+    # 3. The first 100 that answered, in the order of the data (category, then name): the README stays quick to load
+    featured_slice = [s for s in servers if s["reachable"]][:100]
 
     lines.extend([
         "---",
         "",
-        f"## 🌟 Featured Multi-Tool & High-Capacity Servers ({len(featured_slice)} Highlighted)",
+        f"## The first {len(featured_slice)} that answered",
         "",
-        "> Live remote servers offering verified multi-tool suites (`tools_count > 0`) or community-submitted Streamable HTTP endpoints.",
-        ">",
-        "> 💡 **Explore the complete registry**: Click into any vertical category table above, or query the full datasets in [`data/mcp-servers.json`](data/mcp-servers.json) and [`data/mcp-servers.csv`](data/mcp-servers.csv).",
+        f"> By category, then by name; not a choice of the best. All {len(servers):,} are in the pages above and in the data files.",
         "",
-        "| Server / Host | Category | Business Model | Status | Latency | Tools | Manifest | DomainScope Dossier |",
-        "|---|---|---|:---:|:---:|:---:|:---:|:---:|",
+        "| Server / Host | Category | Business Model | Status | Manifest | DomainScope Dossier |",
+        "|---|---|---|:---:|:---:|:---:|",
     ])
     for s in featured_slice:
-        status_badge = ("🟢 **Verified**" if s["reachable"] else ("🔴 *Unreachable*" if s.get("verification") == "unreachable" else "🟡 *Unverified*"))
-        lat_str = f"{s['latency_ms']} ms" if s["latency_ms"] > 0 else "-"
-        tools_str = f"**{s['tools_count']} tools**" if s["tools_count"] > 0 else "✓"
+        status_badge = status_of(s)
         bm_badge = f"`{s['business_model']}`" if s.get("business_model") else "`B2B SaaS`"
         repo_link = f" • [Repo ↗]({s['repo_url']})" if s.get("repo_url") else ""
-        lines.append(f"| **[{s['domain']}](https://{s['domain']})**<br>*{s['title']}*{repo_link} | {s['category']} | {bm_badge} | {status_badge} | {lat_str} | {tools_str} | [Manifest ↗]({s['card_url']}) | [Dossier ↗]({s['dossier_url']}) |")
+        lines.append(f"| **[{s['domain']}](https://{s['domain']})**<br>*{s['title']}*{repo_link} | {s['category']} | {bm_badge} | {status_badge} | [Manifest ↗]({s['card_url']}) | [Dossier ↗]({s['dossier_url']}) |")
     lines.append("")
 
-    # Add Cross-Section by Business Model
+    # The most frequent business models
+    by_size = sorted(biz_models.items(), key=lambda kv: len(kv[1]), reverse=True)
     lines.extend([
         "---",
         "",
-        "## 🏢 Distribution by Business Delivery Model",
+        "## 🏢 Business models",
         "",
-        "Classified by DomainScope's firmographic model inference:",
+        "DomainScope's guess, in its own words. The most frequent:",
         ""
     ])
-    for bm_name in sorted(biz_models.keys(), key=lambda k: len(biz_models[k]), reverse=True):
-        count = len(biz_models[bm_name])
-        lines.append(f"- **{bm_name}**: **{count} servers**")
+    lines.extend(f"- **{name}**: {count_of(len(found), 'server')}" for name, found in by_size[:10])
+    if by_size[10:]:
+        lines.append(f"- {count_of(len(by_size) - 10, 'other description')}: {count_of(sum(len(found) for _, found in by_size[10:]), 'server')}")
 
     lines.extend([
         "",
         "---",
-        "",
-        "## 🔄 Automated Liveness & Fleet Updating",
-        "",
-        "This repository is continuously synchronized on our self-hosted bare-metal infrastructure (Woodpecker CI + systemd automation on `0docker.com` / `0mcp.com`):",
-        "1. **Continuous Crawler**: Ingests newly discovered MCP domains from [DomainScope's](https://domainscope.scrapetheworld.org) 13M+ domain corpus.",
-        "2. **Firmographic Enrichment**: Enriches and classifies each server using DomainScope's corporate graph.",
-        "3. **Real-World HTTP Probes**: Verifies endpoint availability, protocol compliance, latency, and tool declarations.",
-        "4. **Local CI/CD Pipeline**: Validated on every commit via [Woodpecker CI](https://ci.0exec.com) ([`.woodpecker.yml`](.woodpecker.yml)).",
-        "5. **Autonomous Sync Daemon**: Scheduled via [`systemd/mcp-directory-sync.timer`](systemd/mcp-directory-sync.timer) executing [`scripts/fleet-sync-cron.sh`](scripts/fleet-sync-cron.sh).",
         "",
         "## 🤝 Contributing & Submitting a Server",
         "",
-        "Host your MCP server card at `https://yourdomain.com/.well-known/mcp/server-card.json` or `/.well-known/ai-catalog.json`. DomainScope's crawler will discover it automatically, or submit an issue / PR!",
+        "Host your MCP server card at `https://yourdomain.com/.well-known/mcp/server-card.json` or `/.well-known/ai-catalog.json`. DomainScope finds it the next time it looks at your website. You can also open an issue or a pull request.",
         "",
         "---",
         "",
-        "## 📚 Citation, Research & Press Attribution",
+        "## 📚 Citation",
         "",
-        "If you use this dataset, telemetry benchmarks, or directory in academic research, articles, industry analyses, or publications, please cite it as follows:",
+        "If you use the list in an article or in research, please cite it, with the date of the data:",
         "",
         "### Markdown / Plain Text",
-        "> Badita, F. (2026). *Awesome Live MCP Servers: The Autonomous Internet-Scale Registry of Remote Model Context Protocol Servers*. DomainScope at Scrape the World. https://github.com/baditaflorin/awesome-live-mcp-servers",
+        "> Badita, F. (2026). *Awesome Live MCP Servers: a list of websites with a public Model Context Protocol server*. DomainScope at Scrape the World. https://github.com/baditaflorin/awesome-live-mcp-servers",
         "",
         "### BibTeX",
         "```bibtex",
         "@misc{badita2026awesomelivemcpservers,",
         "  author = {Badita, Florin},",
-        "  title = {Awesome Live MCP Servers: The Autonomous Internet-Scale Registry of Remote Model Context Protocol Servers},",
+        "  title = {Awesome Live MCP Servers: a list of websites with a public Model Context Protocol server},",
         "  institution = {DomainScope at Scrape the World},",
         "  year = {2026},",
         "  publisher = {GitHub},",
@@ -691,9 +662,9 @@ def write_readme(servers, total_scanned, total_catalogs, active_count):
         "- **Author / Maintainer**: Florin Badita",
         "- **Email**: [`florin@badita.org`](mailto:florin@badita.org)",
         "- **Initiative**: [DomainScope at Scrape the World](https://domainscope.scrapetheworld.org)",
-        "- **License**: [MIT License](LICENSE)",
+        "- **License**: [Apache-2.0](LICENSE)",
         "",
-        "**Maintained by Florin Badita & [DomainScope at Scrape the World](https://domainscope.scrapetheworld.org)** · *Licensed under MIT*."
+        "**Maintained by Florin Badita & [DomainScope at Scrape the World](https://domainscope.scrapetheworld.org)** · *Licensed under Apache-2.0*."
     ])
 
     with open("README.md", "w", encoding="utf-8") as f:
